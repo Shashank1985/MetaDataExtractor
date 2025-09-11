@@ -1,10 +1,14 @@
 import asyncio
 import os
-from typing import Any, Dict
 
-from application_sdk.clients.utils import get_workflow_client
-from application_sdk.worker import Worker
+from application_sdk.application.metadata_extraction.sql import (
+    BaseSQLMetadataExtractionApplication,
+)
+from application_sdk.common.error_codes import ApiError
 from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.observability.decorators.observability_decorator import observability
+from application_sdk.observability.metrics_adaptor import get_metrics
+from application_sdk.observability.traces_adaptor import get_traces
 
 # Import all of our custom components
 from src.clients.couchDBclient import CouchDBClient
@@ -12,57 +16,58 @@ from src.activities.couchDBextractor import CouchDBMetadataExtractionActivities
 from src.handlers.couchDBhandler import CouchDBHandler
 from src.workflows.couchDBworkflow import CouchDBMetadataExtractionWorkflow
 
+
 APPLICATION_NAME = "couchdb-source-sense"
 logger = get_logger(__name__)
+metrics = get_metrics()
+traces = get_traces()
 
-async def run_couchdb_application(daemon: bool = False) -> Dict[str, Any]:
-    """Sets up and runs the CouchDB metadata extraction workflow."""
-    logger.info(f"Starting CouchDB application: {APPLICATION_NAME}")
 
-    workflow_client = get_workflow_client(application_name=APPLICATION_NAME)
-    await workflow_client.load()
+# Define a custom application class for CouchDB
+class CouchDBMetadataExtractionApplication(BaseSQLMetadataExtractionApplication):
+    """
+    A specific application class that wraps the CouchDB components.
+    """
 
-    activities = CouchDBMetadataExtractionActivities(
-        client_class=CouchDBClient,
-    )
-    handler = CouchDBHandler()
+    def __init__(self, **kwargs):
+        super().__init__(
+            name=APPLICATION_NAME,
+            client_class=CouchDBClient,
+            workflow_class=CouchDBMetadataExtractionWorkflow,
+            activities_class=CouchDBMetadataExtractionActivities,
+            handler_class=CouchDBHandler,
+            **kwargs
+        )
 
-    # 3. Set up the Temporal worker, registering our custom workflow and activities
-    worker = Worker(
-        workflow_client=workflow_client,
-        workflow_classes=[CouchDBMetadataExtractionWorkflow],
-        workflow_activities=CouchDBMetadataExtractionWorkflow.get_activities(activities, handler),
-    )
 
-    # 4. Configure workflow arguments (credentials are loaded from environment variables)
-    workflow_args = {
-        "credentials": {
-            "host": os.getenv("COUCHDB_HOST", "localhost"),
-            "port": os.getenv("COUCHDB_PORT", "5984"),
-            "username": os.getenv("COUCHDB_USER", "user"),
-            "password": os.getenv("COUCHDB_PASSWORD", "12345"),
-        },
-        "connection": {
-            "connection_name": "test-couchdb-connection",
-            "connection_qualified_name": f"default/couchdb/{APPLICATION_NAME}",
-        },
-        "metadata": {
-        },
-        "tenant_id": os.getenv("ATLAN_TENANT_ID", "default"),
-    }
-    
-    # 5. Start the workflow execution
-    logger.info("Starting workflow...")
-    workflow_response = await workflow_client.start_workflow(
-        workflow_args, CouchDBMetadataExtractionWorkflow
-    )
-    logger.info(f"Workflow started: {workflow_response}")
-    
-    # 6. Start the Temporal worker to process tasks
-    await worker.start(daemon=daemon)
+@observability(logger=logger, metrics=metrics, traces=traces)
+async def main():
+    """Sets up and runs the CouchDB metadata extraction application."""
+    try:
+        # Initialize the application
+        application = CouchDBMetadataExtractionApplication()
 
-    return workflow_response
+        # Set up the workflow and activities
+        await application.setup_workflow(
+            workflow_and_activities_classes=[
+                (CouchDBMetadataExtractionWorkflow, CouchDBMetadataExtractionActivities)
+            ],
+        )
 
-# Run the application
+        # Start the Temporal worker
+        await application.start_worker()
+
+        # Setup and start the application server
+        await application.setup_server(
+            workflow_class=CouchDBMetadataExtractionWorkflow,
+        )
+
+        await application.start_server()
+
+    except ApiError:
+        logger.error(f"{ApiError.SERVER_START_ERROR}", exc_info=True)
+        raise
+
+
 if __name__ == "__main__":
-    asyncio.run(run_couchdb_application(daemon=False))
+    asyncio.run(main())

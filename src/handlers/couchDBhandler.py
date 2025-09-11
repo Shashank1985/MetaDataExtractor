@@ -1,14 +1,15 @@
 import json
+from pyatlan.model.assets.connection import Connection
+
+
 from pyatlan.model.assets import (
-    AtlanConnection,
-    AtlanDatabase,
-    AtlanTable,
-    AtlanColumn,
-    AtlanProcess,
-    AtlanCustomAttribute,
+
+    Database,
+    Table,
+    Column,
+    Process,
 )
-from pyatlan.model.core import AtlanTag, AtlanImage
-from pyatlan.model.enums import AtlanType
+from pyatlan.model.core import AtlanTag
 from application_sdk.handlers.base import BaseHandler
 from application_sdk.observability.logger_adaptor import get_logger
 
@@ -70,7 +71,7 @@ class CouchDBHandler(BaseHandler):
         atlan_entities = []
         logger.info("Starting metadata transformation to pyatlan entities...")
         
-        connection_ref = AtlanConnection.ref_by_qualified_name(connection_qualified_name)
+        connection_ref = Connection.ref_by_qualified_name(connection_qualified_name)
 
         # Iterate through each database to transform its metadata
         for db_name, db_data in validated_metadata["databases"].items():
@@ -106,7 +107,7 @@ class CouchDBHandler(BaseHandler):
         """
         qualified_name = f"{connection_qualified_name}/{db_name}"
         
-        return AtlanDatabase.create_for_asset(
+        return Database.create_for_asset(
             name=db_name,
             connection_qualified_name=connection_qualified_name,
             connection_name=connection_name,
@@ -135,13 +136,12 @@ class CouchDBHandler(BaseHandler):
         table_name = "inferred_document_schema"
         table_qualified_name = f"{database_qualified_name}/{table_name}"
 
-        # Create the AtlanTable entity
-        atlan_table = AtlanTable.create_for_asset(
+        atlan_table = Table.create_for_asset(
             name=table_name,
             qualified_name=table_qualified_name,
             database_qualified_name=database_qualified_name,
             database_name=db_name,
-            attributes=AtlanTable.Attributes(
+            attributes=Table.Attributes(
                 atlan_tags=[AtlanTag(typeName="CouchDB_Collection")],
                 description=f"Inferred schema from a sample of {len(documents)} documents.",
             )
@@ -154,7 +154,7 @@ class CouchDBHandler(BaseHandler):
             data_type = ", ".join(sorted(list(stats["types"])))
             column_qualified_name = f"{atlan_table.qualified_name}/{column_name}"
             
-            atlan_column = AtlanColumn.create_for_asset(
+            atlan_column = Column.create_for_asset(
                 name=column_name,
                 qualified_name=column_qualified_name,
                 type_name=data_type,
@@ -182,7 +182,7 @@ class CouchDBHandler(BaseHandler):
                 process_name = f"{db_name}/{ddoc_id}/{view_name}"
                 qualified_name = f"{database_qualified_name}/{ddoc_id}/{view_name}"
                 
-                view_entity = AtlanProcess.create_for_asset(
+                view_entity = Process.create_for_asset(
                     name=process_name,
                     qualified_name=qualified_name,
                     # Add descriptive attributes
